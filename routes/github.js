@@ -2,6 +2,9 @@ var express = require('express');
 var router = express.Router();
 const axios = require('axios');
 const _ = require('lodash');
+const { verifySignature, escapeSlack, githubUrl } = require('../modules/github.js');
+
+router.use(verifySignature);
 
 router.post('/push', async function(req, res, next) {
   try {
@@ -15,7 +18,7 @@ router.post('/push', async function(req, res, next) {
     if (isInterestingBranch && (pusher.name !== noNotificationPusher) ) {
       const { commits, head_commit } = data;
       const commit = data.after;
-      const headMessage = head_commit.message.replace(/\r?\n|\r/g,'');
+      const headMessage = String(head_commit.message).replace(/\r?\n|\r/g,'');
       const isHotFix = headMessage.indexOf('hotfix') !== -1;
       let color = 'warning';
       let title = `Production Merge Alert`;
@@ -29,26 +32,26 @@ router.post('/push', async function(req, res, next) {
             'color': color,
             'author_name': 'tayo',
             'title': title,
-            'text': headMessage,
+            'text': escapeSlack(headMessage),
             'fields': [
               {
                 'title': 'Branch',
-                'value': branch,
+                'value': escapeSlack(branch),
                 'short': true
               },
               {
                 'title': 'To',
-                'value': repo.full_name,
+                'value': escapeSlack(repo.full_name),
                 'short': true
               },
               {
                 'title': 'By',
-                'value': pusher.name,
+                'value': escapeSlack(pusher.name),
                 'short': true
               },
               {
                 'title': 'Link',
-                'value': head_commit.url,
+                'value': escapeSlack(githubUrl(head_commit.url)),
                 'short': false
               }
             ]
@@ -59,7 +62,7 @@ router.post('/push', async function(req, res, next) {
         method: 'post',
         url: process.env.HOTFIX_WEBHOOK,
         data: {
-          text: 'Repo: ' + repo.full_name  +  ' <!channel>'
+          text: 'Repo: ' + escapeSlack(repo.full_name)  +  ' <!channel>'
         }
       });
       if (response.status !== 200) {
@@ -110,16 +113,16 @@ router.post('/pr', async function(req, res) {
       color = '#cccccc';
     }
     const mergedBy = pr.merged_by && pr.merged_by.login;
-    const pretext = repo.full_name + ': ' + releaseBranches[headIndex] + ' ' + actionText + ' to ' + releaseBranches[baseIndex] + ' by ' + mergedBy;
-    const stats = pr.commits + ' commits, '+ pr.additions + ' additions, ' + pr.deletions + ' deletions, ' + pr.changed_files + ' changed files.';
+    const pretext = escapeSlack(repo.full_name) + ': ' + releaseBranches[headIndex] + ' ' + actionText + ' to ' + releaseBranches[baseIndex] + ' by ' + escapeSlack(mergedBy);
+    const stats = escapeSlack(pr.commits + ' commits, '+ pr.additions + ' additions, ' + pr.deletions + ' deletions, ' + pr.changed_files + ' changed files.');
     const githubMsg = {
       'attachments': [
         {
           'fallback': pretext,
           'color': color,
           'pretext': pretext,
-          'title': '#' + data.number,
-          'title_link': pr.html_url,
+          'title': '#' + escapeSlack(data.number),
+          'title_link': githubUrl(pr.html_url),
           'text': stats,
           'thumb_url': thumb_url
         }
