@@ -82,70 +82,92 @@ router.post('/push', async function(req, res, next) {
   }
 });
 
+const SLACK_TIMEOUT_MS = 5000;
+
+function postToSlack(url, data) {
+  return axios({
+    method: 'post',
+    url,
+    data,
+    timeout: SLACK_TIMEOUT_MS
+  });
+}
+
+function parsePayload(payload) {
+  if (typeof payload !== 'string') {
+    return null;
+  }
+  try {
+    const data = JSON.parse(payload);
+    return _.isPlainObject(data) ? data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 router.post('/pr', async function(req, res) {
-  const data = JSON.parse(req.body.payload);
-  const pr = data.pull_request || {};
-  const repo = data.repository || '';
-  if ((data.action !== 'closed') || (pr.merged !== true)) {
-    console.log('uninteresting pr action');
-    res.sendStatus(200);
-    return;
+  const data = parsePayload(req.body && req.body.payload);
+  if (!data) {
+    return res.status(400).send('Invalid payload');
   }
-  const releaseBranches = ['main', 'master', 'production', 'beta', 'staging', 'develop', 'dev', 'development'];
-  const baseIndex = _.findIndex(releaseBranches, br => pr.base  && pr.base.ref && (pr.base.ref === br));
-  const headIndex =  _.findIndex(releaseBranches, br => pr.head && pr.head.ref && (pr.head.ref === br));
-  if((baseIndex >= 0) && (headIndex >= 0)) {
-    let actionText, slackWebhook, color, thumb_url;
-    console.log('Merged interesting branch...');
-    const release = baseIndex < headIndex;
-    if (release) {
-      actionText =  'released';
-      slackWebhook = process.env.RELEASE_WEBHOOK;
-      thumb_url = 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/Creative-Tail-rocket.svg/128px-Creative-Tail-rocket.svg.png';
-      color = 'good';
-    } else {
-      actionText = 'backmerged';
-      slackWebhook = process.env.BACKMERGE_WEBHOOK;
-      thumb_url =  '';
-      color = '#cccccc';
+  try {
+    const pr = data.pull_request || {};
+    const repo = data.repository || '';
+    if ((data.action !== 'closed') || (pr.merged !== true)) {
+      console.log('uninteresting pr action');
+      return res.sendStatus(200);
     }
-    const mergedBy = pr.merged_by && pr.merged_by.login;
-    const pretext = repo.full_name + ': ' + releaseBranches[headIndex] + ' ' + actionText + ' to ' + releaseBranches[baseIndex] + ' by ' + mergedBy;
-    const stats = pr.commits + ' commits, '+ pr.additions + ' additions, ' + pr.deletions + ' deletions, ' + pr.changed_files + ' changed files.';
-    const githubMsg = {
-      'attachments': [
-        {
-          'fallback': pretext,
-          'color': color,
-          'pretext': pretext,
-          'title': '#' + data.number,
-          'title_link': pr.html_url,
-          'text': stats,
-          'thumb_url': thumb_url
-        }
-      ]
-    };
-    let response = await axios({
-      method: 'post',
-      url: slackWebhook,
-      data: {
-        text: '<!channel>'
+    const releaseBranches = ['main', 'master', 'production', 'beta', 'staging', 'develop', 'dev', 'development'];
+    const baseIndex = _.findIndex(releaseBranches, br => pr.base  && pr.base.ref && (pr.base.ref === br));
+    const headIndex =  _.findIndex(releaseBranches, br => pr.head && pr.head.ref && (pr.head.ref === br));
+    if((baseIndex >= 0) && (headIndex >= 0)) {
+      let actionText, slackWebhook, color, thumb_url;
+      console.log('Merged interesting branch...');
+      const release = baseIndex < headIndex;
+      if (release) {
+        actionText =  'released';
+        slackWebhook = process.env.RELEASE_WEBHOOK;
+        thumb_url = 'https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/Creative-Tail-rocket.svg/128px-Creative-Tail-rocket.svg.png';
+        color = 'good';
+      } else {
+        actionText = 'backmerged';
+        slackWebhook = process.env.BACKMERGE_WEBHOOK;
+        thumb_url =  '';
+        color = '#cccccc';
       }
-    });
-    if (response.status !== 200) {
-      return res.status(status).send('Slack error!');
+      const mergedBy = pr.merged_by && pr.merged_by.login;
+      const pretext = repo.full_name + ': ' + releaseBranches[headIndex] + ' ' + actionText + ' to ' + releaseBranches[baseIndex] + ' by ' + mergedBy;
+      const stats = pr.commits + ' commits, '+ pr.additions + ' additions, ' + pr.deletions + ' deletions, ' + pr.changed_files + ' changed files.';
+      const githubMsg = {
+        'attachments': [
+          {
+            'fallback': pretext,
+            'color': color,
+            'pretext': pretext,
+            'title': '#' + data.number,
+            'title_link': pr.html_url,
+            'text': stats,
+            'thumb_url': thumb_url
+          }
+        ]
+      };
+      let response = await postToSlack(slackWebhook, { text: '<!channel>' });
+      if (response.status !== 200) {
+        console.log('Slack responded with status ' + response.status);
+        return res.status(502).send('Slack error!');
+      }
+      response = await postToSlack(slackWebhook, githubMsg);
+      if (response.status !== 200) {
+        console.log('Slack responded with status ' + response.status);
+        return res.status(502).send('Slack error!');
+      }
+      console.log('release/backmerge alert: ' + pretext);
     }
-    response = await axios({
-      method: 'post',
-      url: slackWebhook,
-      data: githubMsg
-    });
-    if (response.status !== 200) {
-      return res.status(status).send('Slack error!');
-    }
-    console.log('release/backmerge alert: ' + pretext);
+    return res.sendStatus(200);
+  } catch(e) {
+    console.log(e.message, e.stack);
+    return res.status(502).send('Slack error!');
   }
-  return res.sendStatus(200);
 });
 
 module.exports = router;
