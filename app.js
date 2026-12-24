@@ -26,8 +26,13 @@ app.set('views', path.join(__dirname, 'views'));
 app.set('view engine', 'jade');
 
 app.use(logger('dev'));
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+// Webhook signatures are computed over the exact request bytes, so keep them.
+const saveRawBody = function(req, res, buf) {
+  req.rawBody = buf;
+};
+
+app.use(express.json({ verify: saveRawBody }));
+app.use(express.urlencoded({ extended: false, verify: saveRawBody }));
 app.use(cookieParser());
 app.use(awsServerlessExpressMiddleware.eventContext());
 
